@@ -25,6 +25,13 @@ jobs:
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      - name: TLS uses aws-lc-rs (post-quantum key exchange), not ring
+        run: |
+          deps=$(cargo tree --locked --target all -e normal --prefix none -f '{p}')
+          if grep -q '^ring v' <<<"$deps"; then
+            echo "ring is in the dependency tree; see docs/adr/0008"
+            exit 1
+          fi
       - name: Test
         run: cargo test
       - name: Build

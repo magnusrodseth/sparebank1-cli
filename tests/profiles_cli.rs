@@ -17,6 +17,7 @@ struct Sandbox(PathBuf);
 struct PendingLogin {
     child: Child,
     callback_port: u16,
+    bank_url: String,
     state: String,
     request: thread::JoinHandle<String>,
     stderr_reader: thread::JoinHandle<String>,
@@ -305,7 +306,7 @@ fn begin_login(
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mut child = sandbox
         .command(&args)
-        .env("SB1_TEST_API_BASE_URL", url)
+        .env("SB1_TEST_API_BASE_URL", &url)
         .env("SB1_TEST_NO_BROWSER", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -352,6 +353,7 @@ fn begin_login(
     PendingLogin {
         child,
         callback_port: port,
+        bank_url: url,
         state,
         request,
         stderr_reader,
@@ -1679,6 +1681,54 @@ fn login_adds_a_profile_and_reauthentication_keeps_it_as_one_profile() {
     assert!(request.contains("charlie-new-id"));
     assert!(request.contains("charlie-new-secret"));
     assert!(!request.contains("alice-secret"));
+}
+
+#[test]
+fn login_rejects_callback_with_wrong_state_before_token_exchange() {
+    let sandbox = Sandbox::new();
+    sandbox.configured_pair();
+    let pending = start_profile_login(
+        &sandbox,
+        "mallory",
+        "mallory-id",
+        "mallory-secret",
+        r#"{"access_token":"stolen","refresh_token":"stolen","expires_in":3600}"#,
+    );
+    let forged_state = "0".repeat(pending.state.len());
+    assert_ne!(forged_state, pending.state);
+
+    let mut callback = std::net::TcpStream::connect(("127.0.0.1", pending.callback_port)).unwrap();
+    write!(callback, "GET /callback?code=attacker-code&state={forged_state} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+    let mut response = Vec::new();
+    let _ = callback.read_to_end(&mut response);
+    let output = pending.child.wait_with_output().unwrap();
+    let stderr = pending.stderr_reader.join().unwrap() + &String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success());
+    assert!(stderr.contains("state mismatch"), "{stderr}");
+
+    // The fake bank serves exactly one request. If the CLI had exchanged the
+    // code, that request would be the token POST instead of this probe.
+    let bank = pending.bank_url.trim_start_matches("http://");
+    let mut probe = std::net::TcpStream::connect(bank).unwrap();
+    write!(
+        probe,
+        "GET /probe HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let _ = probe.read_to_end(&mut Vec::new());
+    let first_request = pending.request.join().unwrap();
+    assert!(first_request.starts_with("GET /probe "), "{first_request}");
+
+    let status = sandbox.run(&["--json", "status"]);
+    let body: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    let names: Vec<&str> = body["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"mallory"), "{names:?}");
 }
 
 #[test]

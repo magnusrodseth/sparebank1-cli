@@ -90,7 +90,7 @@ pub fn login(creds: &ClientCredentials) -> Result<StoredToken> {
         .set_nonblocking(false)
         .map_err(|e| Sb1Error::AuthFlow(e.to_string()))?;
 
-    let state = random_state();
+    let state = random_state()?;
     let authorize = build_authorize_url(creds, &state)?;
 
     eprintln!("Opening your browser for BankID login…");
@@ -333,14 +333,11 @@ fn write_response(stream: &mut impl Write, status: &str, body: &str) {
     let _ = stream.flush();
 }
 
-/// 128 bits of CSPRNG entropy, base64url-ish, for the OAuth `state`.
-fn random_state() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    // Two independent random u64s from the OS-seeded RandomState.
-    let a = RandomState::new().build_hasher().finish();
-    let b = RandomState::new().build_hasher().finish();
-    format!("{a:016x}{b:016x}")
+fn random_state() -> Result<String> {
+    let mut buf = [0u8; 32];
+    getrandom::fill(&mut buf)
+        .map_err(|e| Sb1Error::AuthFlow(format!("OS random number generator failed: {e}")))?;
+    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Redact anything token-like from text before it reaches logs/output.
@@ -400,10 +397,10 @@ mod tests {
     }
 
     #[test]
-    fn random_state_is_32_hex_chars_and_varies() {
-        let a = random_state();
-        let b = random_state();
-        assert_eq!(a.len(), 32);
+    fn random_state_is_64_hex_chars_and_varies() {
+        let a = random_state().unwrap();
+        let b = random_state().unwrap();
+        assert_eq!(a.len(), 64);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
     }
