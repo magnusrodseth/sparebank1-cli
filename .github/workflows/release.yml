@@ -13,42 +13,70 @@ env:
   BINARY: sb1
 
 jobs:
-  # Build a static-ish binary per platform and attach a tarball to the Release.
-  binaries:
+  # Build a binary per platform and attach a tarball to the Release.
+  binaries-macos:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: x86_64-apple-darwin
-            os: macos-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-    runs-on: ${{ matrix.os }}
+        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - name: Install cross-linker (Linux aarch64)
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-          echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-          echo "AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar" >> "$GITHUB_ENV"
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Package
         run: |
-          os=$(echo "${{ matrix.target }}" | grep -q apple && echo darwin || echo linux)
           arch=$(echo "${{ matrix.target }}" | cut -d- -f1)
-          tar -C "target/${{ matrix.target }}/release" -czf "${BINARY}-${os}-${arch}.tar.gz" "${BINARY}"
+          tar -C "target/${{ matrix.target }}/release" -czf "${BINARY}-darwin-${arch}.tar.gz" "${BINARY}"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: "${{ env.BINARY }}-*.tar.gz"
+
+  # Built in Debian 11 so the binaries run on glibc 2.31 and newer (ADR 0008).
+  binaries-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
+    runs-on: ubuntu-latest
+    container: rust:1-bullseye@sha256:4730e387a220a08a365c77da3096544dde214f9d796c16284d4be45438cad4a9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cross toolchain (aarch64)
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          apt-get update
+          apt-get install -y gcc-aarch64-linux-gnu
+          {
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc"
+            echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc"
+            echo "AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar"
+          } >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Check glibc requirement
+        run: |
+          # Version references with flag 0x00 are hard requirements; 0x02 (weak) ones are not.
+          max=$(objdump -p "target/${{ matrix.target }}/release/${BINARY}" \
+            | awk '/Version References/ { refs = 1 } refs && $2 == "0x00" && $4 ~ /^GLIBC_2\./ { print $4 }' \
+            | sort -uV | tail -1)
+          echo "highest required glibc: $max"
+          [ -n "$max" ] || { echo "no glibc version requirements found"; exit 1; }
+          if [ "$(printf '%s\nGLIBC_2.31\n' "$max" | sort -V | tail -1)" != "GLIBC_2.31" ]; then
+            echo "binary needs newer glibc than Debian 11" && exit 1
+          fi
+      - name: Package
+        run: |
+          arch=$(echo "${{ matrix.target }}" | cut -d- -f1)
+          tar -C "target/${{ matrix.target }}/release" -czf "${BINARY}-linux-${arch}.tar.gz" "${BINARY}"
       - uses: softprops/action-gh-release@v2
         with:
           files: "${{ env.BINARY }}-*.tar.gz"
