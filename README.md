@@ -82,7 +82,7 @@ npx skills add magnusrodseth/sparebank1-cli
 
 ## Install
 
-Prebuilt binary (macOS and Linux, no toolchain required). Installs to
+Prebuilt binary (macOS, and Linux with glibc 2.31 or newer; no toolchain required). Installs to
 `~/.local/bin`:
 
 ```bash

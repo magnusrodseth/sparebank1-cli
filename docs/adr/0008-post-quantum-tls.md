@@ -20,3 +20,7 @@ Bundled roots also keep minimal Linux containers working without a CA bundle.
 
 aws-lc-rs compiles C code with the system C compiler and needs no cmake on the release targets.
 Cross-compiling for aarch64 Linux needs `CC_aarch64_unknown_linux_gnu` and `AR_aarch64_unknown_linux_gnu` set to the cross toolchain.
+
+aws-lc-sys's C code links glibc 2.38 symbols (`__isoc23_strtol`) when built against current glibc headers, which made the v1.3.1 Linux binaries fail on Debian 12 and Ubuntu 22.04.
+Release builds for Linux therefore run in a digest-pinned Debian 11 image and fail if a binary has a hard requirement above glibc 2.31.
+Debian 11 is past its security support, so a later change can move these builds to another toolchain with the same glibc floor.
