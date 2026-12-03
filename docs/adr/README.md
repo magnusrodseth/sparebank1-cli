@@ -16,6 +16,7 @@ Routine fixes, release bumps, and cosmetic changes do not receive separate ADRs.
 | [0005](0005-private-personal-finance-context.md) | Private personal finance context | Accepted, historical |
 | [0006](0006-isolated-banking-profiles.md) | Isolated banking profiles and legacy compatibility | Accepted, historical |
 | [0007](0007-combined-account-views.md) | Explicit combined account views | Accepted |
+| [0008](0008-post-quantum-tls.md) | Hybrid post-quantum TLS with bundled roots | Accepted |
 
 ADR 0007 extends the isolated-profile decision with the accepted combined-view contract.
 Its implementation is reviewed in [#3](https://github.com/magnusrodseth/sparebank1-cli/pull/3).
